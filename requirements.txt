@@ -1,6 +1,6 @@
 networkx
 numpy >=1.19.0
-pandas
+pandas; python_version < "3.10"  # req dropped in networkx 3.4, only available in 3.10+
 pint
 scipy
 toposort
