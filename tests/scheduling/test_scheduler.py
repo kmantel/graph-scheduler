@@ -1040,7 +1040,8 @@ class TestTermination:
             None,
         ]
     )
-    def test_set_termination_conds(self, env_seq, env_state_update):
+    @pytest.mark.parametrize('mapping_type', [dict, types.MappingProxyType])
+    def test_set_termination_conds(self, env_seq, env_state_update, mapping_type):
         from graph_scheduler.scheduler import default_termination_conds
 
         term_conds = {}
@@ -1054,7 +1055,7 @@ class TestTermination:
             term_conds[env_state_update] = env_state_update_cond
 
         sched = gs.Scheduler(graph={})
-        sched.termination_conds = term_conds
+        sched.termination_conds = mapping_type(term_conds)
 
         actual_env_seq_cond = sched.termination_conds[gs.TimeScale.ENVIRONMENT_SEQUENCE]
         actual_env_state_update_cond = sched.termination_conds[gs.TimeScale.ENVIRONMENT_STATE_UPDATE]

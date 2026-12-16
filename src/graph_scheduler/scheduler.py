@@ -314,7 +314,7 @@ import enum
 import fractions
 import logging
 import warnings
-from typing import Dict, Hashable, Iterable, List, Set, Union
+from typing import Dict, Hashable, Iterable, List, Mapping, Set, Union
 
 import networkx as nx
 import numpy as np
@@ -638,7 +638,9 @@ class Scheduler:
         return new_conds
 
     @staticmethod
-    def _parse_termination_conditions(termination_conds):
+    def _parse_termination_conditions(
+        termination_conds: Mapping[Union[TimeScale, str], Condition],
+    ) -> Dict[TimeScale, Condition]:
         err_msg = (
             "Termination conditions must be a dictionary of the form"
             " {TimeScale: Condition, ...} and cannot include"
@@ -646,7 +648,7 @@ class Scheduler:
         )
 
         # parse string representation of TimeScale
-        parsed_conds = copy.copy(termination_conds)
+        parsed_conds = dict(termination_conds)
         delkeys = set()
         for scale in termination_conds:
             try:
