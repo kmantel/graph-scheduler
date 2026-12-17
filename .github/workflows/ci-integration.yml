@@ -24,6 +24,7 @@ jobs:
       matrix:
         python-version: [3.8, 3.9, '3.10', 3.11, 3.12, 3.13, 3.14, 3.15]
         os: [ubuntu-latest, macos-latest, windows-latest]
+        arch: ['x64']
         include:
           # 3.7 is dropped on ubuntu 24.04 and macos 14 runners
           - python-version: '3.7'
@@ -87,6 +88,208 @@ jobs:
     - name: Test with pytest
       timeout-minutes: 80
       run: pytest --junit-xml=tests_out.xml --verbosity=0 -n auto --no-cov tests/integration/psyneulink/
+
+    - name: Upload test results
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-results-${{ matrix.os }}-${{ matrix.python-version }}-${{ matrix.python-architecture }}
+        path: tests_out.xml
+        retention-days: 5
+      if: success() || failure()
+
+  psyneulink-direct:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.13', '3.14']
+        extra-args: ['']
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        arch: ['x64', 'arm64']
+        version-restrict: ['']
+        torch: ['']
+        include:
+          # code-coverage run on macos python 3.12
+          - python-version: '3.12'
+            os: macos-latest
+            arch: 'default'
+            extra-args: '--cov=psyneulink'
+
+          # run without pytorch on windows python 3.12
+          - python-version: '3.12'
+            os: windows-latest
+            arch: 'arm64'
+            torch: 'notorch'
+
+          # fp32 run on linux arm64 python 3.12
+          - python-version: '3.12'
+            os: ubuntu-latest
+            arch: 'arm64'
+            extra-args: '--fp-precision=fp32'
+
+          # fp32 run on macos python 3.12
+          - python-version: '3.12'
+            os: macos-latest
+            arch: 'default'
+            extra-args: '--fp-precision=fp32'
+
+          # fp32 run on windows x64 python 3.11
+          - python-version: '3.11'
+            os: windows-latest
+            arch: 'x64'
+            extra-args: '--fp-precision=fp32'
+
+          # --forked run of python only tests
+          # Python tests are enough to test potential naming issues
+          - python-version: '3.11'
+            os: ubuntu-latest
+            extra-args: '--forked -m "not llvm"'
+            arch: 'default'
+
+          # --benchmark-enable run on macos python 3.11
+          - python-version: '3.11'
+            os: ubuntu-latest
+            arch: 'arm64'
+            # pytest needs both '--benchmark-only' and '-m benchmark'
+            # The former fails the test if benchmarks cannot be enabled
+            # (e.g. due to --dist setting)
+            # The latter works around a crash in pytest when collecting tests:
+            # https://github.com/ionelmc/pytest-benchmark/issues/243
+            extra-args: '-m benchmark --benchmark-enable --benchmark-only --benchmark-min-rounds=2 --benchmark-max-time=0.001 --benchmark-warmup=off -n0 --dist=no'
+
+          # add python 3.10 with deps restricted to min supported package versions
+          - python-version: '3.10'
+            os: macos-latest
+            arch: 'default'
+            version-restrict: 'min'
+
+          # the optional dask and nle extras, which the other builds run without
+          - python-version: '3.10'
+            os: ubuntu-latest
+            arch: 'default'
+            extras: 'dask,nle'
+            extra-args: '-m "dask or nle"'
+
+          - python-version: '3.10'
+            os: macos-latest
+            arch: 'default'
+            extras: 'dask,nle'
+            extra-args: '-m "dask or nle"'
+
+          - python-version: '3.10'
+            os: windows-latest
+            arch: 'default'
+            extras: 'dask,nle'
+            extra-args: '-m "dask or nle"'
+
+        exclude:
+          # Replaced with the min version run above
+          - python-version: '3.10'
+            os: macos-latest
+
+          # torch and llvmlite don't provide wheels for macos on Intel
+          - os: macos-latest
+            arch: 'x64'
+
+          # torch and llvmlite don't provide wheels for Windows on ARM
+          - os: windows-latest
+            arch: 'arm64'
+
+    steps:
+    # Use the current dir because install-pnl action only uses the base
+    # checkout directory, and it seems there's no workaround like
+    # working-directory (incompatible with uses:).
+    # Must checkout psyneulink first, because otherwise it empties the
+    # dir, and `clean: false` doesn't fix this.
+    - name: Checkout psyneulink
+      uses: actions/checkout@v4
+      with:
+        repository: PrincetonUniversity/PsyNeuLink
+        ref: devel
+        path: .
+        # need history and tags for versioneer
+        fetch-depth: 0
+
+    - name: Checkout graph-scheduler
+      uses: actions/checkout@v4
+      with:
+        path: graph-scheduler
+        # need history and tags for versioneer
+        fetch-depth: 0
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5.0.0
+      with:
+        python-version: ${{ matrix.python-version }}
+        architecture: ${{ matrix.python-architecture }}
+
+    - name: Restrict version of direct dependencies (psyneulink)
+      if: ${{ matrix.version-restrict == 'min' }}
+      shell: bash
+      run: |
+        # macos/bsd sed requires backup suffix argument to -i
+        sed -i=.bak -e '/^[^#]/s/>=/==/' *requirements.txt
+        git config user.name "github actions"
+        git config user.email "none"
+        git commit -a -m "Restrict version of direct dependencies to min"
+
+    - name: Get pip cache location
+      shell: bash
+      id: pip_cache
+      run: |
+        python -m pip install -U pip
+        python -m pip --version
+        echo ::set-output name=pip_cache_dir::$(python -m pip cache dir)
+
+    - name: Get wheels cache prefix
+      shell: bash
+      id: wheels_cache_prefix
+      run: |
+        echo ::set-output name=wc_pfx::${{ runner.os }}-${{ runner.arch }}-python-${{ matrix.python-version }}-pip-wheels-${{ hashFiles('graph-scheduler/requirements.txt', 'graph-scheduler/dev_requirements.txt', '') }}
+
+    # requirements files here are the ones from psyneulink
+    - name: Restore wheels cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.pip_cache.outputs.pip_cache_dir }}/wheels
+        key: ${{ steps.wheels_cache_prefix.outputs.wc_pfx }}-${{ hashFiles('graph-scheduler/psyneulink_requirements.txt', '') }}-${{ hashFiles('requirements.txt', 'dev_requirements.txt', '') }}-${{ github.sha }}
+        restore-keys: |
+          ${{ steps.wheels_cache_prefix.outputs.wc_pfx }}-${{ hashFiles('graph-scheduler/psyneulink_requirements.txt', '') }}-${{ hashFiles('requirements.txt', 'dev_requirements.txt', '') }}
+          ${{ steps.wheels_cache_prefix.outputs.wc_pfx }}-${{ hashFiles('graph-scheduler/psyneulink_requirements.txt', '') }}
+          ${{ steps.wheels_cache_prefix.outputs.wc_pfx }}
+
+    - name: Drop PyTorch requirement
+      if: ${{ matrix.torch == 'notorch' }}
+      shell: bash
+      run: |
+        # macos/bsd sed requires backup suffix argument to -i
+        sed -i=.bak -e '/torch/d' requirements.txt
+        sed -i=.bak -e '/modeci_mdf/d' requirements.txt
+
+    - name: Install psyneulink
+      uses: ./.github/actions/install-pnl
+      id: install-psyneulink
+      with:
+        features: 'dev'
+
+    - name: Install optional dependencies
+      if: matrix.extras
+      shell: bash
+      run: pip install "${{ steps.install-psyneulink.outputs.wheel }}[${{ matrix.extras }}]" -c broken_trans_deps.txt
+
+    - name: Install graph-scheduler
+      run: python -m pip install -e ./graph-scheduler[dev]
+
+    - name: Save wheels cache
+      uses: actions/cache/save@v6
+      if: always()
+      with:
+        path: ${{ steps.pip_cache.outputs.pip_cache_dir }}/wheels
+        key: ${{ steps.wheels_cache_prefix.outputs.wc_pfx }}-${{ hashFiles('graph-scheduler/psyneulink_requirements.txt', '') }}-${{ hashFiles('requirements.txt', 'dev_requirements.txt', '') }}-${{ github.sha }}
+
+    - name: Run psyneulink scheduling tests
+      timeout-minutes: 80
+      run: pytest --junit-xml=tests_out.xml --verbosity=0 -n logical --capture=sys -o console_output_style=count ${{ matrix.extra-args }} tests/scheduling
 
     - name: Upload test results
       uses: actions/upload-artifact@v4
