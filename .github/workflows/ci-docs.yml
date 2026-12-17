@@ -107,7 +107,7 @@ jobs:
       run: git fetch origin +refs/tags/*:refs/tags/*
 
     - name: Download branch docs
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         name: Documentation-${{ matrix.os }}-${{ matrix.python-version }}-x64
         path: _built_docs/${{ github.ref }}
@@ -122,7 +122,7 @@ jobs:
       if: github.ref == 'refs/heads/main'
 
     - name: Download main docs
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         name: Documentation-${{ matrix.os }}-${{ matrix.python-version }}-x64
         path: _built_docs/${{ github.ref }}
