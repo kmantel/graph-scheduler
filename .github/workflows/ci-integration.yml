@@ -109,11 +109,9 @@ jobs:
         version-restrict: ['']
         torch: ['']
         include:
-          # code-coverage run on macos python 3.12
           - python-version: '3.12'
             os: macos-latest
             arch: 'default'
-            extra-args: '--cov=psyneulink'
 
           # run without pytorch on windows python 3.12
           - python-version: '3.12'
